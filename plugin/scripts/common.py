@@ -157,8 +157,9 @@ MEASURED_MODELS = {"fable": CODE_PX, "opus": CODE_PX, "sonnet": CODE_PX}
 VAULT_DIRNAME = "densepack-vault"
 
 # The disk space that the vault can use before the trim deletes the oldest
-# conversation folders. 200 MB holds about ten thousand packed reports at
-# about 19 KB each, far more than one run needs. The vault_mb setting
+# working files. When the conversation folders alone are over it, the trim
+# deletes the oldest of them. 200 MB contains about ten thousand packed
+# reports at about 19 KB each, far more than one run needs. The vault_mb setting
 # changes it.
 VAULT_CAP_MB = 200
 
@@ -2797,9 +2798,10 @@ def vault_folders():
 
     vault_dir() names a conversation folder with a Claude Code session id
     (a UUID) or with "no-session-id". This list holds only folders with
-    such a name. vault_trim() deletes folders from this list only. It never
-    touches instructions/, to-pack/, images/, not-converted/, a folder from
-    an older version or a folder made by hand.
+    such a name. vault_trim() deletes no other folder. It never touches
+    instructions/, to-pack/, not-converted/, a folder from an older version
+    or a folder made by hand. It also deletes the working files that
+    vault_work_files() lists.
     """
     base = vault_dir()
     # A cloned project can commit the vault, or .claude, as a link to a
@@ -2828,18 +2830,193 @@ def vault_folders():
     return out
 
 
+def vault_work_files():
+    """Returns (mtime, path, size) for each working file of the vault, oldest
+    first. The working files are the files in images/ and drops/ and the
+    densepack- files at the top of the vault. The next Read of a source file
+    packs its images again. Links are skipped the same way as in
+    vault_folders().
+
+    Two kinds of files in images/ are not in the list, so the cap does not
+    count them and the trim does not delete them. The 7 day prune deletes
+    them.
+
+    bash_image.py keeps the output of a Bash command as bash-output-<id>.txt
+    and its images. No Read packs those again, and a session that resumes
+    within 7 days can still Grep the text.
+
+    pointer.claimed_stem() writes the -claim-DensePack.txt files to give
+    one source file the plain image names."""
+    base = vault_dir()
+    out = []
+    if not base.is_dir() or through_link(project_dir(), base):
+        return out
+    for name in ("images", "drops", ""):
+        folder = base / name
+        if not folder.is_dir() or (name and through_link(base, folder)):
+            continue
+        for path in folder.iterdir():
+            if not name and not path.name.startswith("densepack-"):
+                continue
+            if (path.name.startswith("bash-output-")
+                    or path.name.endswith("-claim-DensePack.txt")):
+                continue
+            try:
+                if path.is_file() and not path.is_symlink():
+                    stat = path.stat()
+                    out.append((stat.st_mtime, path, stat.st_size))
+            except OSError:
+                continue
+    out.sort()
+    return out
+
+
+# The most working files that one trim in a hook deletes, which takes about
+# 2 seconds. The next pack deletes more. dpctl.py vault passes no limit.
+WORK_TRIM_MAX = 2000
+
+
 def vault_trim(keep_session=None):
-    """Deletes session folders from vault_folders(), oldest first, until the
-    vault is at or below its cap. The first pass deletes whole folders. It
-    never deletes the newest folder, which is the conversation in progress,
-    or the folder of keep_session. When the vault is still over the cap, a
-    second pass deletes single files from the newest folder, one file at a
-    time, oldest mtime first. Returns the names of the deleted folders and
-    files."""
+    """Trims the vault to its cap. Returns the names of the deleted
+    conversation folders and files. vault_trim_all() has the rules."""
+    return vault_trim_all(keep_session)[0] or []
+
+
+def _trim_lock(wait=0):
+    """Returns the open lock file when this process has the lock of the
+    trim, else None.
+
+    Two hooks that finish at the same moment each start a trim. With the
+    lock, the trims run one at a time, so the excess is freed once. The
+    other caller waits up to `wait` seconds, then returns with no trim. The
+    next pack trims again.
+
+    The lock is a lock of the operating system on the open file, not the
+    file itself. The system frees it when the process ends, so a hook that
+    stops early leaves no lock behind. The empty lock file stays in
+    .claude/tmp."""
+    import time
+    # The lock file is not made through a link. vault_folders() and
+    # vault_work_files() list nothing in that project.
+    if through_link(project_dir(), project_dir() / ".claude" / "tmp"):
+        return None
+    try:
+        handle = open(tmp_dir() / "densepack-vault-trim.lock", "a+b")
+    except OSError:
+        return None
+    deadline = time.time() + wait
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except OSError:
+            if time.time() >= deadline:
+                handle.close()
+                return None
+            time.sleep(0.1)
+
+
+def _trim_unlock(handle):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    handle.close()
+
+
+def _folder_bytes(folder):
+    """The size of the files in a folder now, with each folder below it."""
+    size = 0
+    try:
+        for f in folder.rglob("*"):
+            try:
+                if f.is_file():
+                    size += f.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return size
+
+
+def vault_trim_all(keep_session=None, limit=WORK_TRIM_MAX, wait=0):
+    """Deletes working files from vault_work_files(), then conversation
+    folders from vault_folders(), oldest first, until the vault is at or below its
+    cap.
+
+    Working files from the last hour stay. One call deletes at most `limit`
+    working files. None means no limit. The folder passes count the
+    conversation folders alone, so a working file that stays never takes
+    the place of a conversation folder.
+
+    The first folder pass deletes whole folders. It never deletes the newest
+    folder, which is the conversation in progress, or the folder of
+    keep_session. When the folders alone are still over the cap, a second
+    pass deletes single files from the newest folder, one file at a time,
+    oldest mtime first.
+
+    The trims run one at a time. Returns the names of the deleted folders
+    and files, and the number of deleted working files. When another process
+    still trims after `wait` seconds, this call deletes nothing and returns
+    (None, 0)."""
+    lock = _trim_lock(wait)
+    if lock is None:
+        return None, 0
+    try:
+        return _vault_trim_locked(keep_session, limit)
+    finally:
+        _trim_unlock(lock)
+
+
+def _vault_trim_locked(keep_session, limit):
     import shutil
+    import time
     rows = vault_folders()
-    total = sum(size for _t, _f, size in rows)
+    work = vault_work_files()
+    folders_total = sum(size for _t, _f, size in rows)
+    total = folders_total + sum(s for _t, _p, s in work)
     cap = vault_cap_bytes()
+    # Working files go first, because a Read packs them again. The files of
+    # the last hour stay, because a turn in progress can still read them.
+    # Files with a time in the future come from a clock change and do not
+    # stay.
+    now = time.time()
+    work_gone = 0
+    for _when, path, size in work:
+        if total <= cap:
+            break
+        if limit is not None and work_gone >= limit:
+            break
+        try:
+            # The time now, not the time of the listing. When a Read sent
+            # this file again since then, it set a new time.
+            if now - 3600 <= path.stat().st_mtime <= now + 60:
+                continue
+            path.unlink()
+        except FileNotFoundError:
+            # The file went after the listing, so its bytes are free.
+            total -= size
+            continue
+        except OSError:
+            continue
+        total -= size
+        work_gone += 1
+    if total <= cap:
+        return [], work_gone
+    # The working files that are still on disk stay for now: they are from
+    # the last hour, open in another program, or past the limit of one call.
+    # The conversation folders are the permanent copies, so the passes below
+    # count the folders alone.
+    total = folders_total
     # The newest folder is the conversation in progress. The trim never
     # deletes it, whatever the cap and whatever the caller passes, because
     # dpctl.py trims when the cap changes and has no session id of its own.
@@ -2854,41 +3031,55 @@ def vault_trim(keep_session=None):
             continue
         try:
             shutil.rmtree(folder)
+        except FileNotFoundError:
+            # The folder went after the listing, so its bytes are free.
+            total -= size
+            continue
         except OSError:
+            # rmtree stops at a file that it cannot delete, such as a file
+            # that is open in another program. The rest of this folder stays
+            # and is not counted, so it does not take the place of another
+            # folder or of the files of the newest folder.
+            total -= size
             continue
         total -= size
         removed.append(folder.name)
-    # The vault is still over the cap. The loop above skipped the newest
+    # The folders are still over the cap. The loop above skipped the newest
     # folder and the keep_session folder, and one conversation alone can be
     # larger than the cap.
     #
     # This pass deletes the files at the top of the newest folder, one file
-    # at a time, oldest mtime first, until the vault is at or below the cap.
-    # It does not delete an image and its text as a pair. The list names
+    # at a time, oldest mtime first, until the folders are at or below the
+    # cap. It does not delete an image and its text as a pair. The list names
     # these files apart from the folders, because the loss of part of a live
     # conversation is a different event from the removal of an old one.
     if total > cap and newest:
         folder = vault_dir(newest)
+        # The total has the size of this folder from the listing at the
+        # start. This line puts its size now in that place.
+        total += _folder_bytes(folder) - rows[-1][2]
         files = []
         for path in sorted(folder.glob("*")):
-            if not path.is_file():
-                continue
             try:
-                files.append((path.stat().st_mtime, path))
+                if path.is_file():
+                    stat = path.stat()
+                    files.append((stat.st_mtime, path, stat.st_size))
             except OSError:
                 continue
         files.sort()
-        for _when, path in files:
+        for _when, path, size in files:
             if total <= cap:
                 break
             try:
-                size = path.stat().st_size
                 path.unlink()
+            except FileNotFoundError:
+                total -= size
+                continue
             except OSError:
                 continue
             total -= size
             removed.append("%s/%s" % (newest, path.name))
-    return removed
+    return removed, work_gone
 
 
 def keep_copy(session_id, images=(), texts=()):
@@ -2904,7 +3095,9 @@ def keep_copy(session_id, images=(), texts=()):
     already done.
     """
     import shutil
-    folder = vault_dir(session_id)
+    # vault_dir(None) is the top of the vault. Callers with no session id get
+    # the no-session-id folder.
+    folder = vault_dir(session_id or "")
     if through_link(project_dir(), folder):
         return None
     try:

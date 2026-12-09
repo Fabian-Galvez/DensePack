@@ -53,8 +53,13 @@ from common import (resolved_reader,
 # The reason for 7 days and for session start only. The lead reads a report
 # image again in the session that made it, and sometimes in a session days
 # later. A resumed session can also Grep the text copy of an old Bash output.
-# For that reason a file younger than 7 days stays. The hook deletes nothing
-# during a session. No file disappears while the lead uses it. The prune
+# For that reason a file younger than 7 days stays. This prune deletes
+# nothing during a session, so no file disappears while the lead uses it.
+#
+# The vault cap is separate. When the vault is over its cap,
+# common.vault_trim_all() deletes the oldest working files of the vault,
+# which a Read packs again. It keeps the files of the last hour and the
+# copies of Bash output. The prune
 # never touches the manifest, the totals or the settings. They are the
 # record, not the working copy.
 # The densepack-start- markers are on the list because the marker of a
@@ -75,7 +80,8 @@ CARD_KEEP_DAYS = 7
 # prune_old_files() runs only at session start.
 PRUNE_PREFIXES = ("densepack-img-", "densepack-brief-", "densepack-briefsrc-",
                   "densepack-src-", "densepack-code-", "densepack-briefcode-",
-                  "densepack-report-", "densepack-card-sent",
+                  "densepack-report-", "densepack-reply-",
+                  "densepack-card-sent",
                   "densepack-start-", "densepack-readonce-",
                   "densepack-ran-",
                   "densepack-bash-", "densepack-bashsrc-",
@@ -139,6 +145,14 @@ def prune_old_files():
             continue
         gone, bytes_gone = sweep([p for p in listing(folder, deep)
                                   if not through_link(folder, p)], None)
+        removed += gone
+        freed += bytes_gone
+    # The densepack- files at the top of the vault are copies with no
+    # conversation folder, so this step deletes them by age. why-text.log and
+    # doctor-test-image.png have other names and stay.
+    if not through_link(project_dir(), base):
+        gone, bytes_gone = sweep([p for p in listing(base)
+                                  if not through_link(base, p)], ("densepack-",))
         removed += gone
         freed += bytes_gone
     # A hook killed during a pack leaves its per-path folder under drop-gate.

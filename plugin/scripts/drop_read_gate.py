@@ -292,6 +292,14 @@ def _served_images(src):
         tags = pointer.later_images_note(src.name, str(folder), rec["images"],
                                          firsts=rec.get("first_lines"),
                                          last=_last_line(src))
+    # common.vault_trim() keeps the working files of the last hour. The lead
+    # gets these paths again now, so the hour starts again.
+    import os
+    for p in [str(side)] + paths:
+        try:
+            os.utime(p, None)
+        except OSError:
+            pass
     return paths[0], patch_tokens, tags, list(paths)
 
 
@@ -760,9 +768,9 @@ def drop_and_draw(path, event, lines=None):
 def discard(drawn):
     """Delete each page and sidecar of a pack that no model reads.
 
-    common.vault_trim() skips the drop and image folders, and
-    bootstrap.prune_old_files() clears them only after a day. A page left
-    here holds the words of the file in the project folder until then.
+    common.vault_trim() keeps the last hour of the drop and image folders,
+    and bootstrap.prune_old_files() clears them only after 7 days. Pages left
+    here contain the words of the file in the project folder until then.
     """
     from pathlib import Path
     for name in drawn or ():

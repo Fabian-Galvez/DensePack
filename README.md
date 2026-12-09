@@ -1,4 +1,4 @@
-<!-- DensePack 2.0.7 -->
+<!-- DensePack 2.0.8 -->
 <p align="left">
   <img src="images/densepack-readme-banner.svg" alt="DensePack" />
 </p>

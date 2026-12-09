@@ -479,10 +479,14 @@ def main():
         # below. The hook files the reply itself, as densepack-reply-<agent
         # id>.txt in tmp and in the vault. A later brief can name it, and the
         # hook never asks the agent to write anything.
+        #
+        # The vault copy goes in the folder of this conversation, the same
+        # folder as a packed report below.
         reply_file = tmp_dir() / ("densepack-reply-%s.txt" % agent_id)
         try:
             reply_file.write_text(content, encoding="utf-8")
-            keep_copy(base.get("spawned_by") or None, texts=[str(reply_file)])
+            keep_copy(event.get("session_id") or spawned_by,
+                      texts=[str(reply_file)])
         except OSError:
             pass
         manifest_write(dict(base, packed=False,
