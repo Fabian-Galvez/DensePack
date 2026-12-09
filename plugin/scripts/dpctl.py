@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (disabled,
                     lead_model_name, font_size, keep_promote,
                     off_flag_path, resolved_reader, tmp_dir, vault_cap_bytes,
-                    vault_folders, vault_trim,
+                    vault_folders, vault_trim_all, vault_work_files,
                     OFF_FLAG, QUIET_FLAG, CODE_PX,  # noqa: E402
                     READER_SIZES, RECEIPTS_ALIASES, SETTINGS_ALLOWED,
                     SETTINGS_DEFAULTS, read_leads, settings,
@@ -140,7 +140,7 @@ Only /dense-off stops them all.
 | Sonnet gets images | Sonnet gets images. Type /max-off to send it plain text |
 | The delivery rule | Subagents that get images also get the session note and the rules. The guidance on images comes with the first image. Haiku subagents get no note |
 | The manifest | Each agent that finishes gets a row, packed or not |
-| The vault | DensePack copies each packed image and its text to .claude/densepack-vault, one folder per conversation. The copies stay when DensePack prunes .claude/tmp. When the vault is over 200 MB, DensePack deletes the oldest folders |
+| The vault | DensePack copies each packed image and its text to .claude/densepack-vault, one folder per conversation. The copies stay when DensePack prunes .claude/tmp. When the vault is over 200 MB, DensePack deletes the oldest working files. When the conversation folders alone are over 200 MB, it deletes the oldest folders |
 | The spawn log | Each agent from the Agent tool also gets a row at its start, with the model that it runs on. The log changes nothing |
 | Instruction files as images | When you run /bakpack, DensePack renames each instruction file of the folder to <name>.bakpack and puts a short pointer to images in its place. It is not automatic. Session start only keeps packed files up to date. /bak-off puts the text back. It also works on files that DensePack 2.0.1 or older packed on its own |
 
@@ -575,19 +575,22 @@ def main(argv):
     elif verb == "vault":
         if len(argv) < 2:
             rows = vault_folders()
-            if not rows:
+            work = sum(size for _t, _p, size in vault_work_files())
+            if not rows and not work:
                 print("The vault is empty. It fills as agents finish.")
                 return 0
             print("The vault, oldest first. Each packed image and its source "
                   "text, one folder per conversation. The cap is %d MB. When a pack "
                   "takes the vault over the cap, DensePack deletes the oldest "
-                  "folders first until the vault fits."
+                  "working files. When the folders alone are over the cap, it "
+                  "deletes the oldest folders. The total is what the cap counts."
                   % (vault_cap_bytes() // 1024 // 1024))
             print("%-40s %10s" % ("conversation", "size"))
             for _t, folder, size in rows:
                 print("%-40s %9.1f MB" % (folder.name, size / 1024 / 1024))
+            print("%-40s %9.1f MB" % ("working files", work / 1024 / 1024))
             print("%-40s %9.1f MB" % ("TOTAL",
-                                      sum(r[2] for r in rows) / 1024 / 1024))
+                                      (sum(r[2] for r in rows) + work) / 1024 / 1024))
             return 0
         try:
             megabytes = int(argv[1])
@@ -595,11 +598,31 @@ def main(argv):
             print("vault takes a number of megabytes. With no argument, it lists the vault.")
             return 1
         write_settings({"vault_mb": megabytes})
-        removed = vault_trim()
-        print("Vault cap set to %d MB.%s" % (
-            megabytes,
-            (" Deleted %d conversation folder(s): %s"
-             % (len(removed), ", ".join(removed))) if removed else " Nothing deleted."))
+        # The trim of a hook deletes a limited number of working files. This
+        # is your own command, so it deletes all of them. It waits for the
+        # trim of a hook that runs now.
+        removed, work_gone = vault_trim_all(limit=None, wait=30)
+        if removed is None:
+            print("Vault cap set to %d MB. No trim ran now, because another "
+                  "DensePack process trims the vault or the lock file "
+                  ".claude/tmp/densepack-vault-trim.lock is not available."
+                  % megabytes)
+            return 0
+        said = ""
+        if work_gone:
+            said += (" Deleted %d working file(s) from images/, drops/ and "
+                     "the top of the vault." % work_gone)
+        # Names with a slash are single files of the newest folder, from the
+        # second pass of the trim. The folder itself stays.
+        folders = [name for name in removed if "/" not in name]
+        files = [name for name in removed if "/" in name]
+        if folders:
+            said += (" Deleted %d conversation folder(s): %s."
+                     % (len(folders), ", ".join(folders)))
+        if files:
+            said += (" Deleted %d file(s) of the newest conversation: %s."
+                     % (len(files), ", ".join(files)))
+        print("Vault cap set to %d MB.%s" % (megabytes, said or " Nothing deleted."))
 
     elif verb == "keep":
         mode = argv[1] if len(argv) > 1 else ""

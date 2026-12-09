@@ -138,14 +138,19 @@ DensePack keeps copies of the packed reports and briefs in a folder named after 
 - When DensePack has no session id, it uses the folder `no-session-id/`.
 - These copies stay when you or DensePack clean `.claude/tmp/`.
 - The copies contain the images, the source text and its `.seal` file. They also contain the code file and the legend when the pack made them.
-- If the image of a subagent report does not save more than the extra Read costs, the report stays text. DensePack still keeps a copy in `densepack-reply-<agent id>.txt`, in `.claude/tmp/` and in the vault.
+- If the image of a subagent report does not save more than the extra Read costs, the report stays text. DensePack still keeps a copy in `densepack-reply-<agent id>.txt`, in `.claude/tmp/` and in the conversation folder.
 
-When the conversation folders total more than 200 MB, DensePack deletes files in this order.
+The 200 MB limit counts the conversation folders and the working files. The working files are the files in `images/` and `drops/` and the `densepack-` files at the top of the vault. When they total more than 200 MB, DensePack deletes files in this order.
 
-1. DensePack deletes the oldest conversation folders first. It deletes only folders with a session id or `no-session-id` as the name.
-2. When the conversation folders still total more than 200 MB, DensePack deletes the oldest files of the newest folder.
+1. DensePack deletes the oldest working files first, because the next Read of the same file packs its images again.
+2. When the conversation folders alone total more than 200 MB, DensePack deletes the oldest conversation folders. It deletes only folders with a session id or `no-session-id` as the name.
+3. When the conversation folders still total more than 200 MB, DensePack deletes the oldest files of the newest folder.
 
-DensePack never deletes the newest conversation folder as a whole, because it contains the conversation in progress. The cleanup also skips `images/`, `to-pack/`, `not-converted/`, `instruction-images/`, `instructions/`, the folders of older versions and folders that you make. Set the `vault_mb` value in `densepack-settings.json` to change the 200 MB limit.
+DensePack keeps the working files of the last hour, because a turn in progress can still read them.
+
+The limit does not count the copies of Bash output, `bash-output-<id>.txt` and its images. DensePack keeps them for 7 days, so a session that you resume within a week can still search them. The limit also leaves the `-claim-DensePack.txt` files, which give one source file its image names. One pack deletes at most 2,000 working files, which takes about 2 seconds. The next pack deletes more, and `dpctl.py vault` with a number has no such limit.
+
+DensePack never deletes the newest conversation folder as a whole, because it contains the conversation in progress. The limit skips `drop-gate/`, `to-pack/`, `not-converted/`, `instruction-images/`, `instructions/`, the folders of older versions and folders that you make. Set the `vault_mb` value in `densepack-settings.json` to change the 200 MB limit.
 
 ### `why-text.log` and `doctor-test-image.png`
 
@@ -157,9 +162,9 @@ DensePack writes a `.gitignore` file in the vault and in `.claude/tmp/`. Git com
 
 ### Vault cleanup
 
-At session start, `bootstrap.py` deletes all files older than 7 days in `images/`, `drops/` and `drop-gate/`.
+At session start, `bootstrap.py` deletes all files older than 7 days in `images/`, `drops/` and `drop-gate/`. It also deletes the `densepack-` files older than 7 days at the top of the vault.
 
-- The `drops/` and `drop-gate/` folders come from older versions.
+- The `drops/` and `drop-gate/` folders and the `densepack-` files at the top of the vault come from older versions.
 - DensePack packs a file again at the next Read.
 - DensePack cannot rebuild deleted Bash output images, because it keeps no other copy of the output.
 - You can also delete these folders by hand.
@@ -204,6 +209,8 @@ DensePack deletes these files in two ways.
 - `bootstrap.py` deletes the lock files that are older than one hour at session start.
 
 You can delete these files by hand.
+
+`densepack-vault-trim.lock` is the lock of the vault cleanup. When two subagents finish at the same moment, the lock lets one cleanup run at a time. The file is empty and stays in the folder.
 
 ### Other files
 

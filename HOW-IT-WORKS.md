@@ -57,7 +57,7 @@ The files that the agent opens stay as they are. DensePack saves their images an
 
 ### Working file cleanup
 
-Session start deletes old working files. DensePack keeps the vault under its size cap. [Vault cleanup](PLUGIN-FOLDERS-FILES.md#vault-cleanup) and [Lock files](PLUGIN-FOLDERS-FILES.md#lock-files) give the ages and the cap.
+Session start deletes old working files. DensePack trims the vault to its size cap. [Vault cleanup](PLUGIN-FOLDERS-FILES.md#vault-cleanup) and [Lock files](PLUGIN-FOLDERS-FILES.md#lock-files) give the ages and the cap.
 
 <br>
 
@@ -239,7 +239,7 @@ There are four kinds of limits:
 | Files stay text when the font has no glyph for more than 2% of their non-space characters                                    | Characters that the font cannot draw become boxes, such as in Chinese, Japanese or Korean text                                                                                                                                | Choice: `MISSING_GLYPH_MAX` in `freetype_glyph.py`                            |
 | Reads of 20 lines or fewer stay text                                                                                    | The agent gets the exact text of the lines before an Edit                                                                                                                                                                     | Choice: `LINE_PULL_MAX` in `common.py`                                        |
 | Folders in your prompt with more than 200 files are not packed in advance. The advance pack also stops at 700,000 bytes | The agent rarely reads that many files. 700,000 bytes is about 105 s of packing                                                                                                                                               | Choice: `LIST_MAX_FILES` in `prompt_card.py` and `BURST_BYTES` in `common.py` |
-| The conversation folders in `.claude/densepack-vault` use 200 MB or less. Other vault images are deleted after 7 days.    | 200 MB contains about 10,000 packed reports                                                                                                                                                                                   | Choice: the `vault_mb` setting                                                |
+| DensePack trims the conversation folders and working files in `.claude/densepack-vault` to 200 MB. Working files of the last hour and the copies of Bash output stay. Session start deletes them after 7 days. | 200 MB contains about 10,000 packed reports                                                                                                                                                                                   | Choice: the `vault_mb` setting                                                |
 | Empty files and files with a null byte stay text                                                                        | Empty files have nothing to draw. Null bytes mark binary files                                                                                                                                                                | Choice: `_drawable_text()` in `drop_read_gate.py`                             |
 | Edit and Write do not work on Word files                                                                                | The Read tool cannot open Word files. The agent gets a note and reads the text with a shell command                                                                                                                           | Claude Code                                                                   |
 | Bash output stays text when your shell shows a password prompt as it opens                                              | All Bash commands wait for the password. [Install walkthrough](INSTALL.md#install-walkthrough) has the steps                                                                                                                  | Claude Code                                                                   |
@@ -636,7 +636,7 @@ The hooks read the settings files again on each event. Changes apply at the next
 | `totals`    | `on`, `off` or `auto`                                               | `auto`  | It sets when the row of conversation totals prints                                                                                                                                                |
 | `keep`      | `images`, `reports`, `both` or `off`, then a folder if you want one | `both`  | It sets which copies DensePack keeps in the vault. The folder is where `keep <conversation id>` copies a conversation. DensePack accepts only a relative path inside the project                  |
 | `keep`      | The conversation id from `dpctl.py vault`                           | None    | It copies that conversation out of the vault into the keep folder. With no keep folder set, it uses `densepack-archive` in the project                                                            |
-| `vault`     | None or a number of megabytes                                       | 200 MB  | With no number, it lists the conversation folders of the vault and its cap. With a number, it sets the cap and deletes the oldest folders until the vault is within it                            |
+| `vault`     | None or a number of megabytes                                       | 200 MB  | With no number, it lists the conversation folders of the vault, the size of its working files and its cap. With a number, it sets the cap and deletes the oldest working files. When the folders alone are over the cap, it also deletes the oldest folders                            |
 | `reader`    | `auto`, `fable`, `opus` or `sonnet`                                 | `auto`  | It names the model of the lead in place of the model that DensePack reads from the transcript. DensePack then sends the lead images or text by that name. The image stays the same for each model |
 | `stylecard` | `on` or `off`                                                       | `off`   | It stores the setting of the writing rule check. It does nothing in DensePack 2.0                                                                                                                 |
 | `agents`    | None                                                                | None    | It prints the agents that started in this session and their models                                                                                                                                |
@@ -657,13 +657,13 @@ At 512 KB, the log moves to `why-text.old.log`. Output under 400 characters stay
 
 To run a verb, open a terminal in the project folder, because each project has its own settings file. Then run the `dpctl.py` of the installed plugin with the verb and its value.
 
-- `2.0.7` in the path is the version of the plugin.
+- `2.0.8` in the path is the version of the plugin.
 - On Windows, run the line in PowerShell and type `python` in place of `python3`.
 
 This line shows a receipt table in the conversation.
 
 ```
-python3 $HOME/.claude/plugins/cache/densepack-marketplace/densepack/2.0.7/scripts/dpctl.py receipts default
+python3 $HOME/.claude/plugins/cache/densepack-marketplace/densepack/2.0.8/scripts/dpctl.py receipts default
 ```
 
 On Windows, write `py -3` in place of `python3`.

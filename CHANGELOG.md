@@ -6,6 +6,21 @@
 
 <br>
 
+## 2.0.8
+
+| Change | Before | Now |
+| --- | --- | --- |
+| Vault cap | The 200 MB cap counted the conversation folders only. DensePack deleted the files in `images/` and `drops/` when they were 7 days old. | The cap also counts these working files. When the vault is over 200 MB, DensePack deletes the oldest working files first. It keeps the working files of the last hour. The copies of Bash output stay for 7 days, as before. [@DanMelbourne](https://github.com/DanMelbourne) reported this with a patch in issue [#8](https://github.com/Fabian-Galvez/DensePack/issues/8). |
+| Short subagent replies | DensePack kept the vault copy of a short subagent reply at the top of the vault. | The copy goes in the conversation folder, where the cap counts it. Session start deletes reply files older than 7 days from `.claude/tmp` and from the top of the vault. |
+| `dpctl.py vault` | The list showed the conversation folders. | The list also shows the size of the working files. With a number, the command names how many working files and folders it deleted. |
+| Subagents that finish together | Two subagents that finished at the same moment each trimmed the vault. When the conversation folders were over the cap, the two trims could delete more folders than the cap needed. | The trims run one at a time. One pack deletes at most 2,000 working files, which takes about 2 seconds. |
+
+<br>
+
+---
+
+<br>
+
 ## 2.0.7
 
 | Change | Before | Now |
